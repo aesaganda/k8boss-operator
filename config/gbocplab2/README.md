@@ -9,11 +9,12 @@ this controller or receive its permissions.
 
 1. Use the existing gbocplab2 context. Confirm that Helm release `k8boss` in
    `k8boss-system` is present and note which revision and images are active.
-2. Package `deploy/helm/k8boss` from the K8Boss source revision matching the
-   live chart. The pilot was prepared against chart `0.1.1` from
-   `7bd76da8396b0829a6b5a2f3026fa45299e54431` and Helm revision 14. Review
-   the rendered diff with the intended image values before enabling the pilot.
-3. Create an immutable ConfigMap named `k8boss-release-chart` in
+2. Extract the pinned `deploy/helm/k8boss` chart from K8Boss commit
+   `7bd76da8396b0829a6b5a2f3026fa45299e54431` (chart `0.1.1`, Helm
+   revision 14). Run `config/gbocplab2/prepare-chart.sh <chart-dir> <output-dir>`
+   to add the worker image override and package it. Review the rendered diff
+   with the intended images and the live worker's allocator settings.
+3. Create an immutable ConfigMap named `k8boss-release-chart-worker-digest` in
    `k8boss-system`. Set binary key `k8boss.tgz` to the chart archive and
    text key `sha256` to its lowercase SHA-256 checksum. The mount is read-only
    and the controller verifies this checksum before every Helm upgrade. Keep
@@ -21,7 +22,8 @@ this controller or receive its permissions.
 4. Install `config/crd/bases/k8boss.io_k8bossreleases.yaml` and render
    `config/gbocplab2`, replacing the placeholder image with the reviewed
    operator image digest before applying. Start with `release.example.yaml`
-   paused and verify that the example digests still match the registry. Only
+   paused and verify that all three example digests still match the registry.
+   The worker digest pins the currently deployed heap fix. Only
    one writer should manage the release once reconciliation is enabled.
 
 The release controller needs access to namespaced Secrets because Helm stores
@@ -35,10 +37,12 @@ exist and reject a stale build before it publishes a new desired version.
 ## Deploy, observe, and roll back
 
 Set `spec.commit`, `spec.backendDigest`, and `spec.frontendDigest` together,
-and set `spec.paused: false`. Helm reuses the live values and runs the chart's
-migration hook before patching the deployments. The images are pinned by
-digest, including the worker and migration images, which share the backend
-image. The controller does not create a missing release or force ownership
+and keep the heap fix in `spec.workerDigest`. Set `spec.paused: false` to enable
+reconciliation. The migration image always uses the backend digest. An omitted
+worker digest makes the worker follow the backend again. The controller first
+previews the exact upgrade and refuses to proceed if the chart does not render
+the requested worker image. Helm reuses the live values and runs the chart's
+migration hook before patching the deployments. The controller does not create a missing release or force ownership
 conflicts. If unmanaged resource drift makes the Helm upgrade require broad
 writes, review the diff and resolve it before retrying.
 
@@ -54,7 +58,7 @@ is left pending, recover the Helm release before retrying. Setting
 `spec.paused: true` prevents new operations; an in-flight Helm command can
 finish. Deleting the custom resource leaves the Helm release intact.
 
-To roll back, put the previously working commit and both digests back in
+To roll back, put the previously working commit and its image digests back in
 the custom resource. This creates a new Helm revision and keeps release
 history. Confirm that the previous application version supports the current
 database schema before requesting the rollback.

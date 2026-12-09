@@ -1,0 +1,36 @@
+diff --git a/templates/worker.yaml b/templates/worker.yaml
+index 1635bf77..0bdebb82 100644
+--- a/templates/worker.yaml
++++ b/templates/worker.yaml
+@@ -32,7 +32,7 @@ spec:
+         {{- end }}
+       containers:
+         - name: worker
+-          image: {{ include "k8boss.backendImage" . }}
++          image: {{ .Values.worker.image | default (include "k8boss.backendImage" .) | quote }}
+           imagePullPolicy: {{ .Values.image.pullPolicy }}
+           ports:
+             - name: http
+@@ -46,6 +46,9 @@ spec:
+             {{- with .Values.backend.extraEnv }}
+             {{- toYaml . | nindent 12 }}
+             {{- end }}
++            {{- with .Values.worker.extraEnv }}
++            {{- toYaml . | nindent 12 }}
++            {{- end }}
+           startupProbe:
+             httpGet: {path: /health, port: http}
+             periodSeconds: 5
+diff --git a/values.yaml b/values.yaml
+index 9ff3c23c..e559ad70 100644
+--- a/values.yaml
++++ b/values.yaml
+@@ -326,6 +326,8 @@ backend:
+ worker:
+   enabled: true
+   leaderElection: true
++  image: ""  # optional full image reference, defaults to the backend image
++  extraEnv: []
+   resources:
+     requests: {cpu: 100m, memory: 192Mi}
+     limits: {cpu: 500m, memory: 512Mi}

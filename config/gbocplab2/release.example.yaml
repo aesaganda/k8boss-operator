@@ -8,4 +8,5 @@ spec:
   commit: "7bd76da8396b0829a6b5a2f3026fa45299e54431"
   backendDigest: "sha256:e16f86c297ba537579339a6b8c8b87bf720420977c69d1b7e5a98610969d3960"
   frontendDigest: "sha256:ade9b7600d0d9a12a2df6c23f54bde9a9d99b459ade8eff0522df3eafd3d3aa2"
+  workerDigest: "sha256:e4d31b84db4afa2e2e21f6de5afb795d87af85cd8d0519d8bfce3bb72eaf1e41"
   retryNonce: 0
