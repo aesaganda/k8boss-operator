@@ -22,6 +22,10 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "create", "update"]
+  # Helm status lists Pods related to the release resources.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
     resourceNames: ["k8boss-backend", "k8boss-frontend", "k8boss-worker"]

@@ -33,7 +33,7 @@ spec:
             - name: K8BOSS_RELEASE_CHART_SHA256
               valueFrom:
                 configMapKeyRef:
-                  name: k8boss-release-chart
+                  name: k8boss-release-chart-worker-digest
                   key: sha256
             - name: HELM_CACHE_HOME
               value: /tmp/helm/cache
@@ -70,7 +70,7 @@ spec:
       volumes:
         - name: chart
           configMap:
-            name: k8boss-release-chart
+            name: k8boss-release-chart-worker-digest
             items:
               - key: k8boss.tgz
                 path: k8boss.tgz

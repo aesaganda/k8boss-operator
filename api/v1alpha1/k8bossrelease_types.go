@@ -9,6 +9,9 @@ type K8BossReleaseSpec struct {
 	BackendDigest string `json:"backendDigest"`
 	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
 	FrontendDigest string `json:"frontendDigest"`
+	// WorkerDigest overrides the backend image digest for the worker only.
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	WorkerDigest string `json:"workerDigest,omitempty"`
 	// +kubebuilder:default=true
 	Paused *bool `json:"paused,omitempty"`
 	// Increment to retry a failed Helm attempt for the same images.

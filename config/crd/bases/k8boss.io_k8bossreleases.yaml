@@ -62,6 +62,11 @@ spec:
                 format: int64
                 minimum: 0
                 type: integer
+              workerDigest:
+                description: WorkerDigest overrides the backend image digest for the
+                  worker only.
+                pattern: ^sha256:[a-f0-9]{64}$
+                type: string
             required:
             - backendDigest
             - commit

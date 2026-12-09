@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -14,6 +15,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -57,6 +60,9 @@ type helmReleaseState struct {
 			Image string `json:"image"`
 			Tag   string `json:"tag"`
 		} `json:"frontend"`
+		Worker struct {
+			Image string `json:"image"`
+		} `json:"worker"`
 	} `json:"config"`
 }
 
@@ -91,12 +97,14 @@ func (r *K8BossReleaseReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 	if !releaseCommitPattern.MatchString(cr.Spec.Commit) ||
 		!releaseDigestPattern.MatchString(cr.Spec.BackendDigest) ||
-		!releaseDigestPattern.MatchString(cr.Spec.FrontendDigest) {
-		return report(metav1.ConditionFalse, "InvalidImages", "A full commit and two SHA-256 image digests are required.")
+		!releaseDigestPattern.MatchString(cr.Spec.FrontendDigest) ||
+		(cr.Spec.WorkerDigest != "" && !releaseDigestPattern.MatchString(cr.Spec.WorkerDigest)) {
+		return report(metav1.ConditionFalse, "InvalidImages", "A full commit and valid SHA-256 image digests are required.")
 	}
 	tag := "main-" + cr.Spec.Commit[:8]
 	backendTag := tag + "@" + cr.Spec.BackendDigest
 	frontendTag := tag + "@" + cr.Spec.FrontendDigest
+	workerOverride, workerImage := desiredWorkerImage(backendTag, cr.Spec.WorkerDigest)
 	helmState, err := readHelmRelease(ctx)
 	if err != nil {
 		return report(metav1.ConditionFalse, "HelmUnavailable", "Could not read the existing k8boss Helm release.")
@@ -112,8 +120,9 @@ func (r *K8BossReleaseReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return report(metav1.ConditionFalse, "UnexpectedRegistry", "The Helm release does not use the expected gbocplab2 registry and repositories.")
 	}
 	if helmState.Info.Status == "deployed" &&
-		helmState.Config.Backend.Tag == backendTag && helmState.Config.Frontend.Tag == frontendTag {
-		ready, reason, err := r.workloadsReady(ctx, backendTag, frontendTag)
+		helmState.Config.Backend.Tag == backendTag && helmState.Config.Frontend.Tag == frontendTag &&
+		helmState.Config.Worker.Image == workerOverride {
+		ready, reason, err := r.workloadsReady(ctx, backendTag, frontendTag, workerImage)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -140,6 +149,15 @@ func (r *K8BossReleaseReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return report(metav1.ConditionFalse, "ChartUnverified", "The mounted Helm chart does not match the configured SHA-256.")
 	}
 
+	args := []string{"upgrade", releaseName, releaseChart, "--namespace", ReleaseNamespace,
+		"--reuse-values", "--server-side=false", "--wait=hookOnly", "--timeout", "5m", "--history-max", "0",
+		"--set-string", "backend.tag=" + backendTag + ",frontend.tag=" + frontendTag + ",worker.image=" + workerOverride}
+	// A chart without worker.image can accept the value and ignore it. Preview
+	// the exact upgrade before letting Helm replace the live worker template.
+	if err := previewWorkerImage(ctx, args, workerImage); err != nil {
+		return report(metav1.ConditionFalse, "WorkerImageUnverified", err.Error())
+	}
+
 	cr.Status.AttemptedGeneration = cr.Generation
 	meta.SetStatusCondition(&cr.Status.Conditions, metav1.Condition{
 		Type: "Ready", Status: metav1.ConditionFalse, Reason: "Upgrading",
@@ -153,10 +171,7 @@ func (r *K8BossReleaseReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	// Keep the existing release and values. Hooks gate the upgrade; deployment
 	// readiness is observed separately so a pre-existing unhealthy worker does
 	// not roll back a healthy backend and frontend. Do not seize field ownership.
-	err = exec.CommandContext(upgradeCtx, helmBinary, "upgrade", releaseName, releaseChart,
-		"--namespace", ReleaseNamespace, "--reuse-values", "--server-side=false",
-		"--wait=hookOnly", "--timeout", "5m", "--history-max", "0",
-		"--set-string", "backend.tag="+backendTag+",frontend.tag="+frontendTag).Run()
+	err = exec.CommandContext(upgradeCtx, helmBinary, args...).Run()
 	if err != nil {
 		// Helm output can include rendered configuration. Never copy it to CR status.
 		return report(metav1.ConditionFalse, "UpgradeFailed", "Helm upgrade failed. Check release history and migration events before retrying.")
@@ -176,11 +191,69 @@ func readHelmRelease(ctx context.Context) (helmReleaseState, error) {
 	return state, json.Unmarshal(out, &state)
 }
 
-func (r *K8BossReleaseReconciler) workloadsReady(ctx context.Context, backendTag, frontendTag string) (bool, string, error) {
+// Use the same digest reference as the live worker, without adding a tag
+// that would change the pod template while pointing to identical content.
+func desiredWorkerImage(backendTag, workerDigest string) (override, image string) {
+	if workerDigest == "" {
+		return "", releaseRegistry + "/k8boss-backend:" + backendTag
+	}
+	image = releaseRegistry + "/k8boss-backend@" + workerDigest
+	return image, image
+}
+
+func previewWorkerImage(ctx context.Context, args []string, expected string) error {
+	previewCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(previewCtx, helmBinary, append(args,
+		"--dry-run=server", "--hide-secret", "--output", "json")...).Output()
+	if err != nil {
+		return fmt.Errorf("Helm upgrade preview failed. No upgrade was attempted.")
+	}
+	var release struct {
+		Manifest string `json:"manifest"`
+	}
+	if err := json.Unmarshal(out, &release); err != nil {
+		return fmt.Errorf("Could not read the Helm upgrade preview. No upgrade was attempted.")
+	}
+	image, err := renderedWorkerImage(release.Manifest)
+	if err != nil || image != expected {
+		return fmt.Errorf("The mounted chart does not render the requested worker image. No upgrade was attempted.")
+	}
+	return nil
+}
+
+func renderedWorkerImage(manifest string) (string, error) {
+	decoder := yamlutil.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
+	for {
+		var object unstructured.Unstructured
+		if err := decoder.Decode(&object); err != nil {
+			if err == io.EOF {
+				return "", fmt.Errorf("worker deployment is missing")
+			}
+			return "", err
+		}
+		if object.GetKind() != "Deployment" || object.GetName() != releaseName+"-worker" {
+			continue
+		}
+		containers, _, err := unstructured.NestedSlice(object.Object, "spec", "template", "spec", "containers")
+		if err != nil {
+			return "", err
+		}
+		for _, container := range containers {
+			fields, ok := container.(map[string]interface{})
+			if ok && fields["name"] == "worker" {
+				image, _, err := unstructured.NestedString(fields, "image")
+				return image, err
+			}
+		}
+	}
+}
+
+func (r *K8BossReleaseReconciler) workloadsReady(ctx context.Context, backendTag, frontendTag, workerImage string) (bool, string, error) {
 	for _, workload := range []struct{ component, image string }{
 		{"backend", releaseRegistry + "/k8boss-backend:" + backendTag},
 		{"frontend", releaseRegistry + "/k8boss-frontend:" + frontendTag},
-		{"worker", releaseRegistry + "/k8boss-backend:" + backendTag},
+		{"worker", workerImage},
 	} {
 		var deploy appsv1.Deployment
 		key := client.ObjectKey{Namespace: ReleaseNamespace, Name: releaseName + "-" + workload.component}
