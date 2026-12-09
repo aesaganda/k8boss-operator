@@ -54,6 +54,7 @@ func main() {
 		backendURL           string
 		clusterIDFlag        string
 		platformConfigName   string
+		releaseController    bool
 	)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080",
@@ -86,11 +87,22 @@ func main() {
 	flag.StringVar(&platformConfigName, "platformconfig-name", envOr("K8BOSS_PLATFORMCONFIG_NAME", "default"),
 		"Name of the cluster-scoped singleton PlatformConfig (env: K8BOSS_PLATFORMCONFIG_NAME).")
 
+	flag.BoolVar(&releaseController, "gbocplab2-release-controller", false,
+		"Run only the opt-in controller for the gbocplab2 Helm release.")
+
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	if releaseController {
+		if err := runReleaseController(metricsAddr, probeAddr); err != nil {
+			setupLog.Error(err, "unable to run gbocplab2 release controller")
+			os.Exit(1)
+		}
+		return
+	}
 
 	// Identity/connection config. Missing settings do NOT exit: they put the
 	// operator into an explicit unconfigured state where it starts, stays

@@ -1,0 +1,94 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: k8boss-release-controller
+  namespace: k8boss-system
+rules:
+  - apiGroups: ["k8boss.io"]
+    resources: ["k8bossreleases"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["k8boss.io"]
+    resources: ["k8bossreleases/status"]
+    resourceNames: ["k8boss"]
+    verbs: ["update"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["k8boss-release.k8boss.io"]
+    verbs: ["get", "update"]
+  # Helm stores revision records in dynamically named Secrets in this namespace.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "create", "update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["k8boss-backend", "k8boss-frontend", "k8boss-worker"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: ["k8boss-postgresql"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps", "persistentvolumeclaims", "serviceaccounts", "services"]
+    resourceNames: ["k8boss-config", "k8boss-data", "k8boss", "k8boss-backend", "k8boss-frontend", "k8boss-postgresql", "k8boss-worker"]
+    verbs: ["get"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["k8boss-postgresql"]
+    verbs: ["get"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    resourceNames: ["k8boss", "k8boss-api"]
+    verbs: ["get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    resourceNames: ["k8boss-backup-reader", "k8boss-postgresql-anyuid"]
+    verbs: ["get"]
+  # Helm creates, watches, and cleans up the pre-upgrade migration Job.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    resourceNames: ["k8boss-migrate"]
+    verbs: ["delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k8boss-release-controller
+  namespace: k8boss-system
+subjects:
+  - kind: ServiceAccount
+    name: k8boss-release-controller
+    namespace: k8boss-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: k8boss-release-controller
+---
+# Helm needs to read these existing release resources while diffing, never edit them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8boss-release-controller-inspect
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings"]
+    resourceNames: ["k8boss-cp-reader"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8boss-release-controller-inspect
+subjects:
+  - kind: ServiceAccount
+    name: k8boss-release-controller
+    namespace: k8boss-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8boss-release-controller-inspect

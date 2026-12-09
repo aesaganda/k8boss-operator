@@ -1,0 +1,78 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8boss-release-controller
+  namespace: k8boss-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8boss-release-controller
+  namespace: k8boss-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: k8boss-release-controller
+  template:
+    metadata:
+      labels:
+        app: k8boss-release-controller
+    spec:
+      serviceAccountName: k8boss-release-controller
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: manager
+          # Replace with the digest of an operator image containing the pilot.
+          image: ghcr.io/aesaganda/k8boss-operator:replace-with-pilot-image
+          args: ["--gbocplab2-release-controller", "--metrics-bind-address=0"]
+          env:
+            - name: K8BOSS_RELEASE_CHART_SHA256
+              valueFrom:
+                configMapKeyRef:
+                  name: k8boss-release-chart
+                  key: sha256
+            - name: HELM_CACHE_HOME
+              value: /tmp/helm/cache
+            - name: HELM_CONFIG_HOME
+              value: /tmp/helm/config
+            - name: HELM_DATA_HOME
+              value: /tmp/helm/data
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: chart
+              mountPath: /release-chart
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: chart
+          configMap:
+            name: k8boss-release-chart
+            items:
+              - key: k8boss.tgz
+                path: k8boss.tgz
+        - name: tmp
+          emptyDir: {}
