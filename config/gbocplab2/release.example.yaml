@@ -1,0 +1,11 @@
+apiVersion: k8boss.io/v1alpha1
+kind: K8BossRelease
+metadata:
+  name: k8boss
+  namespace: k8boss-system
+spec:
+  paused: true
+  commit: "7bd76da8396b0829a6b5a2f3026fa45299e54431"
+  backendDigest: "sha256:e16f86c297ba537579339a6b8c8b87bf720420977c69d1b7e5a98610969d3960"
+  frontendDigest: "sha256:ade9b7600d0d9a12a2df6c23f54bde9a9d99b459ade8eff0522df3eafd3d3aa2"
+  retryNonce: 0

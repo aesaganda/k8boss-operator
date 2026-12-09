@@ -175,3 +175,8 @@ up in the bundle.
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+### Optional gbocplab2 release pilot
+
+The [gbocplab2 pilot](config/gbocplab2/README.md) runs a separate
+`K8BossRelease` controller for the existing K8Boss Helm release.

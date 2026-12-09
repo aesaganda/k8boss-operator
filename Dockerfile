@@ -44,8 +44,22 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -o manager ./cmd
 
+# The opt-in gbocplab2 controller uses the same Helm major version as the
+# existing release. Verify the official target-architecture archives.
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+      amd64) sha=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;; \
+      arm64) sha=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;; \
+      *) echo "unsupported Helm architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSLo /tmp/helm.tar.gz "https://get.helm.sh/helm-v4.3.3-linux-${TARGETARCH}.tar.gz"; \
+    echo "$sha  /tmp/helm.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/helm.tar.gz -C /workspace --strip-components=1 "linux-${TARGETARCH}/helm"; \
+    rm /tmp/helm.tar.gz
+
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY --from=builder /workspace/manager .
+COPY --from=builder /workspace/helm /usr/local/bin/helm
 USER 65532:65532
 ENTRYPOINT ["/manager"]
